@@ -22,6 +22,7 @@ async def daily_papers_search(
     interactive: bool = False,
     since: Optional[int] = None,
     databases: Optional[List[str]] = None,
+    push_to_zotero: bool = False,
 ) -> Tuple[List[List[Any]], Any, Any, Any, Any]:
     """
     Searches for daily papers and posts them to Telegram.
@@ -40,6 +41,16 @@ async def daily_papers_search(
     zulip_args = validate_platform_args(config, "ZULIP")
     telegram_args = validate_platform_args(config, "TELEGRAM")
     mattermost_args = validate_platform_args(config, "MATTERMOST")
+
+    # Optional Zotero integration (no strict validation; relies on config shape)
+    zotero_config = config.get("ZOTERO")
+    if push_to_zotero:
+        if isinstance(zotero_config, dict):
+            # CLI flag forces Zotero on if config is present
+            zotero_config["enabled"] = True
+        else:
+            print("Zotero push requested but no ZOTERO section found in config; skipping Zotero.")
+            zotero_config = None
 
     if telegram_args == {}:
         telegram_args = {"bot_token": "", "channel_id": "", "is_posting_on": False}
@@ -86,6 +97,7 @@ async def daily_papers_search(
         mattermost_team=mattermost_args["team"],
         mattermost_channel=mattermost_args["channel"],
         databases=databases,
+        zotero_config=zotero_config,
     )
     papers, response_slack, response_telegram, response_zulip, response_mattermost = await finder.run_daily(
         post_to_slack=slack_args["is_posting_on"],
@@ -128,6 +140,11 @@ def main() -> None:
         type=str,
         help="Specify any combination of databases to search among the available ones 'pubmed','arxiv', and 'biorxiv'(e.g., ['pubmed', 'arxiv']).",
     )
+    post_parser.add_argument(
+        "--push-to-zotero",
+        action="store_true",
+        help="Also push processed articles to Zotero (requires a ZOTERO section in the config).",
+    )
     args = parser.parse_args()
 
     # Dispatch to the appropriate subcommand
@@ -139,6 +156,7 @@ def main() -> None:
                 interactive=args.interactive,
                 since=args.since,
                 databases=args.databases,
+                push_to_zotero=args.push_to_zotero,
             )
         )
         print("Papers found:")

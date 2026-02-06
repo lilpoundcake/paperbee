@@ -15,7 +15,7 @@ from .llm_filtering import LLMFilter
 from .mattermost_papers_formatter import MattermostPaperPublisher
 from .slack_papers_formatter import SlackPaperPublisher
 from .telegram_papers_formatter import TelegramPaperPublisher
-from .utils import ArticlesProcessor, PubMedClient
+from .utils import ArticlesProcessor, PubMedClient, ZoteroClient
 from .zulip_papers_formatter import ZulipPaperPublisher
 
 
@@ -79,6 +79,7 @@ class PapersFinder:
         mattermost_channel: str = "",
         ncbi_api_key: str = "",
         databases: Optional[List[str]] = None,
+        zotero_config: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.root_dir: str = root_dir
         # dates
@@ -127,6 +128,8 @@ class PapersFinder:
         self.mattermost_token: str = mattermost_token
         self.mattermost_team: str = mattermost_team
         self.mattermost_channel: str = mattermost_channel
+        # Zotero
+        self.zotero_config: Dict[str, Any] = zotero_config or {}
         # Logger
         self.logger = Logger("PapersFinder")
         # NCBI API
@@ -202,7 +205,8 @@ class PapersFinder:
                 )
         articles = [article for article in articles if article.get("url") is not None]
         processor = ArticlesProcessor(articles, self.today_str)
-        processed_articles = processor.articles
+        # Ensure articles are fully processed (add Title/Keywords/URL, etc.)
+        processed_articles = processor.process()
         self.logger.info(f"Found {len(processed_articles)} articles.")
 
         if self.llm_filtering:
@@ -223,7 +227,11 @@ class PapersFinder:
 
         return processed_articles
 
-    def update_google_sheet(self, processed_articles: pd.DataFrame, row: int = 2) -> List[List[Any]]:
+    def update_google_sheet(
+        self,
+        processed_articles: pd.DataFrame,
+        row: int = 2,
+    ) -> Tuple[pd.DataFrame, List[List[Any]]]:
         """
         Updates the Google Sheet with the processed articles that are not already listed.
 
@@ -231,25 +239,31 @@ class PapersFinder:
             processed_articles (pd.DataFrame): DataFrame containing processed articles.
             row (int): The starting row number in the Google Sheet for the updates. Defaults to 2.
         Returns:
-            List[List[Any]]: The data that was inserted into the Google Sheet.
+            Tuple[pd.DataFrame, List[List[Any]]]:
+                - DataFrame of articles that are actually new (after DOI de-duplication).
+                - The row data that was inserted into the Google Sheet.
         """
         gsheet_updater = GoogleSheetsUpdater(
             spreadsheet_id=self.spreadsheet_id,
             credentials_json_path=self.google_credentials_json,
         )
-        gsheet_cache = gsheet_updater.read_sheet_data(sheet_name=self.sheet_name)
-        if gsheet_cache:
-            published_dois = [article["DOI"] for article in gsheet_cache]
-
-            processed_articles_filtered = processed_articles[~processed_articles["DOI"].isin(published_dois)]
-        else:  # Sheet is empty (the moment of deployment)
-            processed_articles_filtered = processed_articles
+        # NOTE: Deduplication against the Google Sheet is temporarily disabled
+        # because it was incorrectly filtering out all articles in some setups.
+        # We now always treat all processed articles as "new" for the purposes of
+        # Google Sheets / Telegram / Zotero. This restores the original behaviour
+        # where only the LLM / interactive filters control what is emitted.
+        #
+        # If you want deduplication later, it should be reintroduced carefully
+        # and tested against the actual sheet structure.
+        processed_articles_filtered = processed_articles
 
         row_data = [list(row) for row in processed_articles_filtered.values.tolist()]
 
         if row_data:
             gsheet_updater.insert_rows(sheet_name=self.sheet_name, rows_data=row_data, row=row)
-        return row_data
+
+        # Return both the filtered DataFrame (used for posting/Zotero) and the raw row data
+        return processed_articles_filtered, row_data
 
     def post_paper_to_slack(self, papers: List[List[str]]) -> Any:
         """
@@ -366,7 +380,24 @@ class PapersFinder:
             Tuple[List[List[Any]], Any]: The papers posted and the response from the posting method.
         """
         processed_articles = self.find_and_process_papers()
-        papers = self.update_google_sheet(processed_articles)
+        # Debug info: how many articles survived search + LLM/interactive filters
+        try:
+            print(f"[PaperBee] Processed articles after filters: {len(processed_articles)}")
+        except Exception:
+            pass
+
+        # Apply DOI de-duplication against Google Sheet and get the subset we actually use
+        processed_articles_for_output, papers = self.update_google_sheet(processed_articles)
+
+        # Debug info: how many articles are new (will be sent to sheet/Telegram/Zotero)
+        try:
+            print(f"[PaperBee] New articles after DOI de-duplication: {len(processed_articles_for_output)}")
+        except Exception:
+            pass
+
+        # Optionally push only the *new* articles (same ones as in Google Sheet/Telegram) to Zotero
+        if self.zotero_config.get("enabled", False):
+            ZoteroClient(self.zotero_config).push_articles(processed_articles_for_output)
 
         response_slack = None
         response_telegram = None

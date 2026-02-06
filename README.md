@@ -103,7 +103,22 @@ Update the **MATTERMOST** variables in the `config.yml` file. The `url`, `team` 
 
 ---
 
-### 4. 🤖 Setup LLM for Automated Filtering (optional, but recommended)
+### 4. 📚 Optional: Zotero Integration
+
+PaperBee can also push the filtered list of **new** papers to a Zotero library via the Zotero Web API when you enable it in the config and pass a CLI flag.
+
+1. Create a Zotero API key with write access to your personal or group library.  
+2. Find your **user ID** or **group ID** from the Zotero web URL:  
+   - Personal library: `https://www.zotero.org/users/<USER_ID>/...`  
+   - Group library: `https://www.zotero.org/groups/<GROUP_ID>/...`
+3. Add a `ZOTERO` block to your config (see example below).
+4. Run `paperbee post` with the `--push-to-zotero` flag.
+
+Currently PaperBee sends the basic metadata it has available (`Title`, `URL`, `DOI`, `Keywords` → Zotero tags). If you want richer metadata (authors, year, journal, etc.), you can extend the Zotero integration to fetch it from Crossref or PubMed using the DOI before creating the item.
+
+---
+
+### 5. 🤖 Setup LLM for Automated Filtering (optional, but recommended)
 
 > If you want to use LLM filtering, remember to add a `filtering_prompt.txt` file.
 > See [Setup Query and LLM Filtering Prompt](#setup-query-and-llm-filtering-prompt).
@@ -184,6 +199,13 @@ MATTERMOST:
   team: "your-mattermost-team-name" # The team name (not display name)
   channel: "your-channel-name" # The channel name (not display name)
 
+# Zotero configuration (optional)
+ZOTERO:
+  enabled: true
+  api_key: "your-zotero-api-key"
+  library_type: "user"    # or "group"
+  user_id: "your-user-id" # or, for groups, use: group_id: "your-group-id"
+
 SLACK_TEST_CHANNEL_ID: "your-slack-test-channel-id" # not required so left outside of dictionary
 TELEGRAM_TEST_CHANNEL_ID: "your-slack-test-channel-id" # not required so left outside of dictionary
 GOOGLE_TEST_SPREADSHEET_ID: "your-google-test-spreadsheet-id" # not required so left outside of dictionary
@@ -243,13 +265,14 @@ You are a lab manager at a research lab focusing on machine learning methods dev
 When everything is set up, run the bot with:
 
 ```bash
-paperbee post --config /path/to/config.yml --interactive --since 10
+paperbee post --config /path/to/config.yml --interactive --since 10 --push-to-zotero
 ```
 
 - `--config` : Path to your YAML configuration file.
 - `--interactive` : (Optional) Use CLI for manual filtering.
 - `--since` : (Optional) How many days back to search for papers (default: last 24h).
 - `--databases`: (Optional) list of databases to search, default pubmed biorxiv
+- `--push-to-zotero`: (Optional) Also push the filtered list of new papers to Zotero (requires `ZOTERO` block in the config).
 
 ### Automatic daily search
 

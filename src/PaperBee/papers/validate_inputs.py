@@ -41,17 +41,19 @@ def validate_configuration(
 def validate_platform_args(config: dict, platform: str) -> dict[str, Any]:
     """Check that all required platform arguments are set if the posting is enabled."""
     platform_args = config.get(platform)
-    if not platform_args:
-        e = f"Platform {platform} is not enabled."
-        raise ValueError(e)
 
-    if platform_args.get("is_posting_on", False):
-        empty_args = [param for param in platform_args if not platform_args[param]]
-        if empty_args:
-            e = f"Missing required config params for {platform}: {', '.join(empty_args)}"
-            raise ValueError(e)
-        return dict(platform_args)
-    return {}
+    # Платформа отсутствует или выключена — просто игнорируем
+    if not platform_args or not platform_args.get("is_posting_on", False):
+        return {}
+
+    # Posting включён → все параметры должны быть заданы
+    empty_args = [k for k, v in platform_args.items() if not v]
+    if empty_args:
+        raise ValueError(
+            f"Missing required config params for {platform}: {', '.join(empty_args)}"
+        )
+
+    return dict(platform_args)
 
 
 def validate_llm_args(config: dict, root_dir: str) -> Tuple[str, str, str, str]:
